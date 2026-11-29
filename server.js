@@ -55,9 +55,10 @@ io.on('connection',socket=>{
  const user=socket.data.user;
  const expiry=setTimeout(()=>socket.disconnect(true),Math.max(0,user.exp*1000-Date.now()));
  let active=null,lastTyping=0,lastMessage=0,joining=false;
- const member=async id=>mongoose.isValidObjectId(id)&&await Room.exists({_id:id,members:user.sub});
+ const member=async id=>typeof id==='string'&&mongoose.isValidObjectId(id)&&await Room.exists({_id:id,members:user.sub});
  const reply=(ack,fn)=>{if(typeof ack!=='function')return;Promise.resolve().then(fn).then(data=>ack({ok:true,...data})).catch(e=>ack({ok:false,error:e.message==='Not a room member'?'Not a room member':'Request failed'}))};
- socket.on('join',({room}={},ack)=>reply(ack,async()=>{
+ socket.on('join',(payload,ack)=>reply(ack,async()=>{
+  const room=payload?.room;
   if(joining)throw Error('Request failed');joining=true;
   try{if(!await member(room))throw Error('Not a room member');
   const old=active;if(old){await socket.leave(channel(old));await presence(old);}
@@ -66,14 +67,15 @@ io.on('connection',socket=>{
   await presence(room);return {room,messages};
   }finally{joining=false;}
  }));
- socket.on('message',({room,text}={},ack)=>reply(ack,async()=>{
+ socket.on('message',(payload,ack)=>reply(ack,async()=>{
+  const room=payload?.room,text=payload?.text;
   const value=cleanText(text,2000);
   if(!value||room!==active||Date.now()-lastMessage<500)return {accepted:false};
   lastMessage=Date.now();if(!await member(room))throw Error('Not a room member');
   const msg=await Message.create({room,sender:user.sub,username:user.username,text:value});
   io.to(channel(room)).emit('message',msg.toObject());return {accepted:true};
  }));
- socket.on('typing',({room}={})=>{if(active&&room===active&&Date.now()-lastTyping>700){lastTyping=Date.now();socket.to(channel(room)).emit('typing',{room,username:user.username});}});
+ socket.on('typing',payload=>{const room=payload?.room;if(active&&room===active&&Date.now()-lastTyping>700){lastTyping=Date.now();socket.to(channel(room)).emit('typing',{room,username:user.username});}});
  socket.on('disconnect',()=>{clearTimeout(expiry);presence(active).catch(()=>{});});
 });
 await mongoose.connect(process.env.MONGODB_URI);
